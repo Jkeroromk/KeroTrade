@@ -22,13 +22,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           v=$(node -p "require('./package.json').version")
-          if gh release view "v$v" >/dev/null 2>&1; then echo "new=false"; else echo "new=true"; fi >> "$GITHUB_OUTPUT"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx latest.yml; then echo "new=false"; else echo "new=true"; fi >> "$GITHUB_OUTPUT"
       - run: npm install --no-audit --no-fund
       - name: 開起來測一次
         shell: bash
         run: npx electron . --smoke 2>&1 | tee smoke.txt; test ${PIPESTATUS[0]} -eq 0
-      - name: 打包並上傳到 Release
+      - name: 打包
+        run: npx electron-builder --win --publish never
+      - name: 發布到 Release
         if: steps.v.outputs.new == 'true'
-        run: npx electron-builder --win --publish always
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "KeroTrade $TAG" --notes "下載 KeroTrade-Setup 開頭的 exe，打開就會安裝。之後有新版會自動更新。"
+          # latest.yml 最後傳，自動更新才不會抓到還沒傳完的版本
+          gh release upload "$TAG" dist/KeroTrade-Setup-*.exe dist/KeroTrade-Setup-*.exe.blockmap --clobber
+          gh release upload "$TAG" dist/latest.yml --clobber

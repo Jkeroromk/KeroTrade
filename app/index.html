@@ -197,7 +197,7 @@ show('cmp');setMode('c');render();preset();
 (async()=>{
   try{db=globalThis.claude?await Promise.race([claude.use('db'),new Promise(r=>setTimeout(()=>r(null),12000))]):null}catch{db=null}
   if(!db)return say('這裡連不上儲存，仍可使用，但關掉後不會記住。');
-  const seen=new Set(),done=c=>{if(seen.has(c))return;seen.add(c);if(seen.size===4)say('裝備已讀取，改動會自動存。')};
+  const seen=new Set(),done=c=>{if(seen.has(c))return;seen.add(c);if(seen.size===4)say(Object.keys(S.gear).length?'裝備已讀取，改動會自動存。':'第一次用：選「是我身上的」，把身上每件都貼一次，再到「裝備」頁校正數字。')};
   for(const c of['gear','cands','sales'])db.collection(c).onSnapshot(q=>{S[c]={};q.docs.forEach(d=>loc(c,d.id,d.data()));render();if(!seen.has(c)&&c==='gear')preset();done(c)},()=>say('讀取失敗，請重新開啟。'));
   let first=true;db.doc('meta/me').onSnapshot(s=>{if(s.exists){S.me={...S.me,...s.data()};$('act').value=String(S.me.act)}render();if(first)preset();first=false;done('meta')},()=>say('讀取失敗，請重新開啟。'));
 })();
