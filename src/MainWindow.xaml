@@ -1,0 +1,207 @@
+<Window x:Class="KeroTrade.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="KeroTrade 剔骨市集小幫手" Icon="icon.ico" Language="zh-TW"
+        Width="430" Height="860" MinWidth="380" MinHeight="460" FontSize="14"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft JhengHei UI">
+  <Window.Resources>
+    <Style x:Key="Dim" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="12" />
+      <Setter Property="Margin" Value="0,0,0,8" />
+    </Style>
+    <Style x:Key="Page" TargetType="ScrollViewer">
+      <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+      <Setter Property="Padding" Value="0,10,12,12" />
+      <Setter Property="Focusable" Value="False" />
+    </Style>
+  </Window.Resources>
+
+  <Grid x:Name="Root" Margin="12,8,0,0">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+      <RowDefinition Height="*" /><RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <WrapPanel Margin="0,0,12,8">
+      <Button Content="靠左" Click="DockLeft" Margin="0,0,6,0" />
+      <Button Content="靠右" Click="DockRight" Margin="0,0,6,0" />
+      <ToggleButton x:Name="Pin" Content="置頂" Click="PinClick" Margin="0,0,6,0" ToolTip="固定在遊戲上層" />
+      <ToggleButton x:Name="Key" Content="快捷鍵" Click="KeyClick" Margin="0,0,6,0" ToolTip="Ctrl+Shift+D 叫出視窗，並讀進剛複製的裝備" />
+      <Button x:Name="Update" Style="{DynamicResource AccentButtonStyle}" Visibility="Collapsed" Click="UpdateClick" />
+    </WrapPanel>
+
+    <UniformGrid x:Name="Resist" Grid.Row="1" Rows="1" Margin="0,0,12,6" />
+    <UniformGrid x:Name="Figures" Grid.Row="2" Rows="1" Margin="0,0,12,6" />
+
+    <Border x:Name="Quest" Grid.Row="3" Style="{StaticResource Card}" Margin="0,0,12,8" Visibility="Collapsed">
+      <StackPanel>
+        <TextBlock x:Name="QuestText" TextWrapping="Wrap" />
+        <WrapPanel Margin="0,8,0,0">
+          <Button x:Name="QuestYes" Click="QuestDone" Margin="0,0,8,0" />
+          <Button Content="不用提醒" Click="QuestHide" />
+        </WrapPanel>
+      </StackPanel>
+    </Border>
+
+    <TabControl x:Name="Tabs" Grid.Row="4" Margin="0,0,0,0">
+      <TabItem Header="比較">
+        <ScrollViewer Style="{StaticResource Page}">
+          <StackPanel>
+            <TextBlock Style="{StaticResource Dim}" Text="在遊戲或交易所複製裝備，再按下面的按鈕，或直接在這個視窗按 Ctrl+V。可以一次貼很多件。" />
+            <WrapPanel Margin="0,8,0,0">
+              <Button Content="跟身上比較" Tag="c" Click="ReadClipboard" Style="{DynamicResource AccentButtonStyle}" Margin="0,0,8,8" />
+              <Button Content="這是我身上的" Tag="g" Click="ReadClipboard" Margin="0,0,8,8" />
+              <Button Content="我要賣" Tag="s" Click="ReadClipboard" Margin="0,0,8,8" />
+            </WrapPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+              <TextBlock Style="{StaticResource Dim}" Text="身上的戒指放在" VerticalAlignment="Center" Margin="0,0,10,0" />
+              <RadioButton x:Name="Ring1" Content="戒指 1" IsChecked="True" Margin="0,0,12,0" />
+              <RadioButton x:Name="Ring2" Content="戒指 2" />
+            </StackPanel>
+            <TextBlock x:Name="NoCandidates" Style="{StaticResource Dim}" Text="還沒有要比較的裝備。貼上後，最值得換的會排在最前面。" />
+            <ItemsControl x:Name="Candidates">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                      <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Margin="12,0,0,0">
+                          <TextBlock Text="{Binding Verdict}" Foreground="{Binding VerdictBrush}" FontSize="18" FontWeight="SemiBold" TextAlignment="Right" />
+                          <TextBlock Text="{Binding Score}" Style="{StaticResource Dim}" TextAlignment="Right" />
+                        </StackPanel>
+                        <StackPanel>
+                          <TextBlock Text="{Binding Name}" Foreground="{Binding NameBrush}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                          <TextBlock Text="{Binding Sub}" Style="{StaticResource Dim}" />
+                        </StackPanel>
+                      </DockPanel>
+                      <ItemsControl ItemsSource="{Binding Chips}" Margin="0,8,0,2">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Border Background="{Binding Brush}" CornerRadius="4" Padding="7,2" Margin="0,0,5,5"><TextBlock Text="{Binding Text}" Foreground="White" /></Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <ItemsControl ItemsSource="{Binding Alerts}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate><TextBlock Text="{Binding}" Foreground="{DynamicResource SystemFillColorCautionBrush}" TextWrapping="Wrap" Margin="0,0,0,4" /></DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <WrapPanel Margin="0,4,0,0">
+                        <Button Content="買了，裝上" Click="Equip" Margin="0,0,8,0" />
+                        <Button Content="移除" Click="RemoveCandidate" />
+                      </WrapPanel>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="裝備">
+        <ScrollViewer Style="{StaticResource Page}">
+          <StackPanel>
+            <Grid x:Name="Doll">
+              <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+            </Grid>
+            <Border x:Name="Detail" Style="{StaticResource Card}" Margin="0,8,6,8" Visibility="Collapsed">
+              <StackPanel>
+                <TextBlock x:Name="DetailName" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock x:Name="DetailStats" Style="{StaticResource Dim}" Margin="0,2,0,8" />
+                <WrapPanel>
+                  <Button Content="找更好的" Click="FindBetter" Margin="0,0,8,0" />
+                  <Button x:Name="DetailSell" Content="排進要賣" Click="SellGear" />
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+            <TextBlock Text="抗性用哪個階段算" Style="{StaticResource Dim}" Margin="0,6,0,4" />
+            <ComboBox x:Name="Act" SelectionChanged="ActChanged" Margin="0,0,6,8" HorizontalAlignment="Stretch" />
+            <Expander Header="校正角色數字" Margin="0,0,6,8">
+              <StackPanel Margin="0,6,0,0">
+                <TextBlock Style="{StaticResource Dim}" Text="升級或改天賦後，在城鎮按 C，照角色面板填。藏身處不扣抗性，填那裡的數字時，上面先選第 1 章。沒變的可以空著。" />
+                <UniformGrid x:Name="Sheet" Columns="4" Margin="0,8,0,8" />
+                <Button Content="校正" Click="CalibrateClick" Style="{DynamicResource AccentButtonStyle}" />
+              </StackPanel>
+            </Expander>
+            <Expander Header="備份與搬家" Margin="0,0,6,8">
+              <StackPanel Margin="0,6,0,0">
+                <TextBlock Style="{StaticResource Dim}" Text="從網頁版搬過來：在網頁按「產生並複製」，再按這裡的「從剪貼簿還原」。" />
+                <WrapPanel Margin="0,8,0,0">
+                  <Button Content="複製備份" Click="ExportClick" Margin="0,0,8,0" />
+                  <Button Content="從剪貼簿還原" Click="ImportClick" />
+                </WrapPanel>
+              </StackPanel>
+            </Expander>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="搜尋">
+        <ScrollViewer Style="{StaticResource Page}">
+          <StackPanel>
+            <TextBlock Text="部位" Style="{StaticResource Dim}" Margin="0,0,0,4" />
+            <ComboBox x:Name="FindSlot" SelectionChanged="FindSlotChanged" Margin="0,0,6,10" HorizontalAlignment="Stretch" />
+            <TextBlock Text="最少要有這些，已照你缺的抗性填好" Style="{StaticResource Dim}" />
+            <UniformGrid x:Name="Find" Columns="3" Margin="0,6,0,0" />
+            <TextBlock Text="聯盟" Style="{StaticResource Dim}" Margin="0,4,0,4" />
+            <TextBox x:Name="League" LostFocus="LeagueChanged" Margin="0,0,6,12" />
+            <Button Content="打開官方交易所" Click="OpenSearch" Style="{DynamicResource AccentButtonStyle}" HorizontalAlignment="Stretch" Margin="0,0,6,0" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="賣">
+        <ScrollViewer Style="{StaticResource Page}">
+          <StackPanel>
+            <TextBlock Style="{StaticResource Dim}" Margin="0,0,0,10" Text="按「查行情」打開交易所，在結果頁按 Ctrl+A、Ctrl+C，回來按「抓價格」，會讀出別人的要價並建議你掛多少。" />
+            <TextBlock x:Name="NoSales" Style="{StaticResource Dim}" Text="還沒有要賣的。按「買了，裝上」時，舊的會自動排進來。" />
+            <ItemsControl x:Name="SaleList">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Style="{StaticResource Card}" Opacity="{Binding Opacity}">
+                    <StackPanel>
+                      <TextBlock Text="{Binding Name}" Foreground="{Binding NameBrush}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                      <TextBlock Text="{Binding Stats}" Style="{StaticResource Dim}" />
+                      <TextBlock Text="屬性偏弱，查不到好價就分解或賣商人。" Visibility="{Binding WeakVisibility}" Foreground="{DynamicResource SystemFillColorCautionBrush}" TextWrapping="Wrap" />
+                      <WrapPanel Margin="0,8,0,0">
+                        <Button Content="查行情" Click="OpenSimilar" Margin="0,0,8,8" />
+                        <Button Content="抓價格" Click="GrabPrices" Margin="0,0,8,8" />
+                      </WrapPanel>
+                      <TextBlock Text="{Binding SeenText}" TextWrapping="Wrap" Visibility="{Binding SeenVisibility}" Margin="0,0,0,8" />
+                      <DockPanel>
+                        <TextBlock Text="我掛" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Currencies}" SelectedItem="{Binding Currency}" MinWidth="104" Margin="8,0,0,0" />
+                        <TextBox Text="{Binding Ask, UpdateSourceTrigger=LostFocus}" />
+                      </DockPanel>
+                      <WrapPanel Margin="0,8,0,0">
+                        <Button Content="{Binding SoldLabel}" Click="ToggleSold" Margin="0,0,8,0" />
+                        <Button Content="移除" Click="RemoveSale" />
+                      </WrapPanel>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock x:Name="Earned" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+
+    <Border Grid.Row="5" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,7,12,9">
+      <TextBlock x:Name="Status" Style="{StaticResource Dim}" MaxHeight="58" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+    </Border>
+  </Grid>
+</Window>

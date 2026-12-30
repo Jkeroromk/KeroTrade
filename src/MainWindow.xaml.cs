@@ -1,0 +1,471 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using Velopack;
+using Velopack.Sources;
+
+namespace KeroTrade;
+
+public sealed record Chip(string Text, Brush Brush);
+public sealed record CandidateView(string Id, string Slot, string Name, Brush NameBrush, string Sub, string Verdict, Brush VerdictBrush, string Score, List<Chip> Chips, List<string> Alerts);
+
+public sealed class SaleView(string id, Sale s, Action<string> save)
+{
+    public string Id => id;
+    public static string[] Currencies { get; } = ["崇高石", "混沌石", "神聖石"];
+    public string Name => s.Item.Title;
+    public Brush NameBrush => Palette.Rarity(s.Item);
+    public string Stats => s.Item.Summary;
+    public double Opacity => s.Sold ? .55 : 1;
+    public string SoldLabel => s.Sold ? "改回未賣" : "賣掉了";
+    static Visibility V(bool b) => b ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility WeakVisibility => V(!s.Item.Unique && s.Item.S["pdps"] == 0 && s.Item.S["spirit"] == 0 && Core.Elements.Sum(e => s.Item.S[e]) < 35 && s.Item.S["life"] < 60);
+    public Visibility SeenVisibility => V(Core.Suggest(s.Seen) is not null);
+    public string SeenText => Core.Suggest(s.Seen) is { } p ? $"別人掛：{string.Join("、", s.Seen.Split(' '))} {s.Currency}。建議先掛 {Core.N(p)}。" : "";
+    public string Ask { get => s.Ask; set { if (s.Ask == value) return; s.Ask = value; save("ask"); } }
+    public string Currency { get => s.Currency; set { if (value is null || s.Currency == value) return; s.Currency = value; save("cur"); } }
+}
+
+static class Palette
+{
+    static SolidColorBrush B(string hex) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); b.Freeze(); return b; }
+    public static readonly Brush Fire = B("#FF8F66"), Cold = B("#82CAFF"), Light = B("#FFE272"), Chaos = B("#DC9BFF");
+    public static readonly Brush Up = B("#1C6B56"), Down = B("#8A2B38"), Good = B("#74DCC0"), Bad = B("#FF9D9D"), Rare = B("#F0DC5A"), UniqueItem = B("#F08B45"), Track = B("#26FFFFFF");
+    public static Brush Rarity(Item i) => i.Unique ? UniqueItem : Rare;
+    public static Brush Element(string e) => e switch { "fire" => Fire, "cold" => Cold, "light" => Light, _ => Chaos };
+}
+
+public partial class MainWindow : Window
+{
+    readonly Store store;
+    readonly bool test;
+    readonly Dictionary<string, TextBox> find = [], sheet = [];
+    string selected = "", lastRead = "";
+    bool ready;
+    nint hwnd;
+    UpdateManager? updater;
+    UpdateInfo? update;
+
+    static readonly (string Key, string Label)[] FindFields =
+        [("life", "生命"), ("ms", "跑速 %"), ("fire", "火抗 %"), ("cold", "冰抗 %"), ("light", "電抗 %"), ("ele", "三抗總和"), ("spirit", "精魂"), ("as", "攻速 %"), ("pdps", "物理 DPS"), ("melee", "近戰等級"), ("lvl", "等級上限"), ("max", "預算（崇高石）")];
+    static readonly (string Key, string Label)[] SheetFields =
+        [("lvl", "等級"), ("life", "生命"), ("fire", "火抗"), ("cold", "冰抗"), ("light", "電抗"), ("chaos", "混沌抗"), ("str", "力量"), ("dex", "敏捷"), ("int", "智慧"), ("spirit", "精魂")];
+    static readonly (string Label, double Penalty)[] Acts =
+        [("第 1 章（不扣）", 0), ("第 2 章（-10%）", 10), ("第 3 章（-20%）", 20), ("第 4 章（-30%）", 30), ("第 5 章（-40%）", 40), ("第 6 章（-50%）", 50), ("地圖（-60%）", 60)];
+    static readonly string[] FindSlots = ["gloves", "boots", "ring1", "ring2", "belt", "amulet", "helmet", "chest", "w1", "w2o"];
+
+    public MainWindow(Store store, bool test = false)
+    {
+        this.store = store;
+        this.test = test;
+        InitializeComponent();
+
+        foreach (var (k, l) in FindFields) Field(Find, find, k, l);
+        foreach (var (k, l) in SheetFields) Field(Sheet, sheet, k, l);
+        Act.ItemsSource = Acts.Select(a => a.Label).ToList();
+        Act.SelectedIndex = Math.Max(0, Array.FindIndex(Acts, a => a.Penalty == store.Me["act"]));
+        FindSlot.ItemsSource = FindSlots.Select(Core.SlotName).ToList();
+        FindSlot.SelectedIndex = 0;
+        League.Text = store.League;
+        RestoreBounds_();
+        ready = true;
+        Refresh();
+        FillFind();
+        Say(store.Gear.Count > 0 ? "裝備已讀取，改動會自動存。" : "第一次用：複製身上的裝備，按「這是我身上的」，每件做一次，再到「裝備」頁校正角色數字。");
+        CommandBindings.Add(new CommandBinding(ApplicationCommands.Paste, (_, _) => Take("c", ReadText())));
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != System.Windows.Input.Key.V || Keyboard.Modifiers != ModifierKeys.Control || Keyboard.FocusedElement is TextBox) return;
+            e.Handled = true;
+            Take("c", ReadText());
+        };
+    }
+
+    static void Field(Panel parent, Dictionary<string, TextBox> map, string key, string label)
+    {
+        var box = map[key] = new TextBox { MinWidth = 0 };
+        System.Windows.Automation.AutomationProperties.SetName(box, label);
+        var p = new StackPanel { Margin = new(0, 0, 6, 8) };
+        var t = new TextBlock { Text = label, FontSize = 13, Margin = new(0, 0, 0, 3), TextTrimming = TextTrimming.CharacterEllipsis };
+        t.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        p.Children.Add(t);
+        p.Children.Add(box);
+        parent.Children.Add(p);
+    }
+
+    void Say(string t) => Status.Text = t;
+
+    void Commit(string? message = null)
+    {
+        try { store.Save(); if (message is not null) Say(message); }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { Say("沒有存到：" + e.Message); }
+        Refresh();
+    }
+
+    // ---------- 顯示 ----------
+
+    void Refresh()
+    {
+        if (!ready) return;
+        var o = Core.Total(store.Gear, store.Me);
+
+        Resist.Children.Clear();
+        foreach (var e in new[] { "fire", "cold", "light", "chaos" })
+        {
+            var v = Math.Min(o[e], 75);
+            var gap = o[e] > 75 ? $"多 {Core.N(o[e] - 75)}" : o[e] == 75 ? "滿" : $"缺 {Core.N(75 - o[e])}";
+            var top = new DockPanel();
+            var g = Small(gap);
+            DockPanel.SetDock(g, System.Windows.Controls.Dock.Right);
+            top.Children.Add(g);
+            top.Children.Add(Small(Core.Label(e)));
+            Resist.Children.Add(new StackPanel
+            {
+                Margin = new(0, 0, 10, 0),
+                Children =
+                {
+                    top,
+                    new TextBlock { Text = Core.N(v) + "%", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = Palette.Element(e) },
+                    new ProgressBar { Maximum = 75, Value = Math.Max(0, v), Height = 4, Foreground = Palette.Element(e), Margin = new(0, 3, 0, 0) },
+                },
+            });
+        }
+        Figures.Children.Clear();
+        foreach (var k in new[] { "life", "str", "dex", "int", "spirit" })
+            Figures.Children.Add(new StackPanel { Children = { Small(Core.Label(k)), new TextBlock { Text = Core.N(Math.Round(o[k])), FontWeight = FontWeights.SemiBold, FontSize = 15 } } });
+
+        ShowQuest();
+        ShowDoll();
+
+        var list = store.Candidates.Select(c => (c.Key, c.Value, J: Core.Judge(c.Value, store.Gear, store.Me))).OrderByDescending(x => x.J.Score).Select(x =>
+        {
+            var (id, i, j) = x;
+            var (verdict, brush) = j.Score > 80 ? ("值得換", Palette.Good) : j.Score > 20 ? ("稍微好一點", Palette.Good) : j.Score > -20 ? ("差不多", Foreground) : ("不要換", Palette.Bad);
+            var chips = Core.Labels.Where(l => j.Diff[l.Key] != 0).Select(l =>
+            {
+                var d = j.Diff[l.Key];
+                return new Chip($"{l.Value} {(d > 0 ? "+" : "")}{Core.N(d)}{(Core.Percent.Contains(l.Key) ? "%" : "")}", d > 0 ? Palette.Up : Palette.Down);
+            }).ToList();
+            return new CandidateView(id, j.Slot, i.Title, Palette.Rarity(i), $"換掉{Core.SlotName(j.Slot)}{(i.Price is null ? "" : "，" + i.Price)}", verdict, brush, $"{(j.Score > 0 ? "+" : "")}{Math.Round(j.Score)} 分", chips, j.Alerts);
+        }).ToList();
+        Candidates.ItemsSource = list;
+        NoCandidates.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        ShowSales();
+    }
+
+    void ShowSales()
+    {
+        SaleList.ItemsSource = store.Sales.Select(s => new SaleView(s.Key, s.Value, what =>
+        {
+            Commit();
+            Say(what == "ask" ? "價格已存。" : "通貨已存。");
+        })).ToList();
+        NoSales.Visibility = store.Sales.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var got = store.Sales.Values.Where(s => s.Sold && Core.Num(s.Ask) > 0).GroupBy(s => s.Currency).Select(g => $"{Core.N(g.Sum(s => Core.Num(s.Ask)))} {g.Key}").ToList();
+        Earned.Text = got.Count > 0 ? "已回血：" + string.Join("、", got) : "";
+    }
+
+    static TextBlock Small(string t)
+    {
+        var x = new TextBlock { Text = t, FontSize = 12 };
+        x.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        return x;
+    }
+
+    string? MissingQuest()
+    {
+        if (store.Me.NoQuestHint || store.Gear.Count == 0) return null;
+        return Core.Elements.FirstOrDefault(e => Core.Elements.All(x => x == e || store.Me[x] - store.Me[e] >= 10));
+    }
+
+    void ShowQuest()
+    {
+        var e = MissingQuest();
+        Quest.Visibility = e is null ? Visibility.Collapsed : Visibility.Visible;
+        if (e is null) return;
+        var where = e switch { "fire" => "第 3 章「吉卡尼的機械迷城」打「遺忘的黑顎」，用掉火焰核心", "cold" => "第 1 章的頭目 Beira", _ => "第 2 章 The Spires of Deshar 的神壇" };
+        QuestText.Text = $"{Core.Label(e)}可能漏了永久獎勵 +10%：{where}。";
+        QuestYes.Content = $"我拿到了，{Core.Label(e)} +10%";
+    }
+
+    static readonly Dictionary<string, (int Row, int Col, int Span)> Place = new()
+    {
+        ["w1"] = (0, 0, 2), ["helmet"] = (0, 1, 1), ["w2m"] = (0, 2, 1), ["chest"] = (1, 1, 2), ["w2o"] = (1, 2, 1), ["ring1"] = (2, 0, 1),
+        ["amulet"] = (2, 2, 1), ["gloves"] = (3, 0, 2), ["belt"] = (3, 1, 2), ["ring2"] = (3, 2, 1), ["boots"] = (4, 2, 1),
+    };
+
+    void ShowDoll()
+    {
+        Doll.Children.Clear();
+        foreach (var (slot, name) in Core.Slots)
+        {
+            store.Gear.TryGetValue(slot, out var g);
+            var p = new StackPanel { Children = { Small(name) } };
+            var title = new TextBlock { Text = g is null ? "空" : g.Name != "" ? g.Name : g.Base, FontWeight = FontWeights.SemiBold, FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new(0, 1, 0, 2) };
+            if (g is not null) title.Foreground = Palette.Rarity(g);
+            p.Children.Add(title);
+            if (g is not null)
+            {
+                var st = g.Stats.ToList();
+                p.Children.Add(Small(string.Join("\n", st.Take(4)) + (st.Count > 4 ? "\n…" : "")));
+            }
+            var b = new Button
+            {
+                Content = p, Tag = slot, Margin = new(0, 0, 6, 6), Padding = new(8, 6, 6, 6), MinHeight = 78, MinWidth = 0,
+                HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Top,
+            };
+            if (slot == selected) { b.BorderBrush = Palette.Good; b.BorderThickness = new(2); }
+            b.Click += (_, _) => { selected = selected == slot ? "" : slot; ShowDoll(); };
+            var (row, col, span) = Place[slot];
+            Grid.SetRow(b, row); Grid.SetColumn(b, col); Grid.SetRowSpan(b, span);
+            Doll.Children.Add(b);
+        }
+        Detail.Visibility = selected == "" ? Visibility.Collapsed : Visibility.Visible;
+        if (selected == "") return;
+        var item = store.Gear.GetValueOrDefault(selected);
+        DetailName.Text = item?.Title ?? Core.SlotName(selected) + "還沒貼";
+        DetailStats.Text = item?.Summary ?? "在遊戲裡指著裝備按 Ctrl+C，到「比較」頁按「這是我身上的」。";
+        DetailSell.Visibility = item is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    // ---------- 讀進裝備 ----------
+
+    static string ReadText()
+    {
+        try { return Clipboard.ContainsText() ? Clipboard.GetText() : ""; }
+        catch (ExternalException) { return ""; } // 剪貼簿正被別的程式占用
+    }
+
+    void ReadClipboard(object sender, RoutedEventArgs e) => Take((string)((Button)sender).Tag, ReadText());
+
+    public void Take(string mode, string text)
+    {
+        Tabs.SelectedIndex = 0;
+        if (!Core.LooksLikeItem(text)) { Say("剪貼簿裡沒有裝備。先在遊戲裡指著裝備按 Ctrl+C，或按交易所的複製鈕。"); return; }
+        var all = Core.Split(text).Select(Core.Parse).ToList();
+        var ok = all.Where(i => !i.Unknown).ToList();
+        foreach (var i in ok)
+        {
+            if (mode == "g") store.Gear[i.Slot == "ring" ? Ring2.IsChecked == true ? "ring2" : "ring1" : i.Slot] = i;
+            else if (mode == "s") store.Sales[Store.NewId()] = new Sale { Item = i };
+            else store.Candidates[Store.NewId()] = i;
+        }
+        if (ok.Count == 0) { Say($"看不懂這件的種類：{all.FirstOrDefault()?.Cls}。"); return; }
+        var verb = mode == "g" ? "更新身上裝備" : mode == "s" ? "排進要賣" : "加入比較";
+        Commit($"{verb}：{string.Join("、", ok.Select(i => i.Title))}。{(ok.Count < all.Count ? $"另外 {all.Count - ok.Count} 件看不懂。" : "")}");
+    }
+
+    static T Vm<T>(object sender) => (T)((FrameworkElement)sender).DataContext;
+
+    void Equip(object sender, RoutedEventArgs e)
+    {
+        var c = Vm<CandidateView>(sender);
+        if (!store.Candidates.Remove(c.Id, out var n)) return;
+        var had = store.Gear.TryGetValue(c.Slot, out var old);
+        if (had) store.Sales[Store.NewId()] = new Sale { Item = old! };
+        store.Gear[c.Slot] = n;
+        Commit($"{n.Title} 已裝上{(had ? "，舊的排進「賣」" : "")}。");
+    }
+
+    void RemoveCandidate(object sender, RoutedEventArgs e) { store.Candidates.Remove(Vm<CandidateView>(sender).Id); Commit(); }
+
+    // ---------- 裝備頁 ----------
+
+    void SellGear(object sender, RoutedEventArgs e)
+    {
+        if (!store.Gear.TryGetValue(selected, out var i)) return;
+        store.Sales[Store.NewId()] = new Sale { Item = i };
+        Commit("已排進要賣。");
+    }
+
+    void FindBetter(object sender, RoutedEventArgs e)
+    {
+        var n = Array.IndexOf(FindSlots, selected);
+        if (n >= 0) { FindSlot.SelectedIndex = n; FillFind(); }
+        Tabs.SelectedIndex = 2;
+    }
+
+    void ActChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ready || Act.SelectedIndex < 0) return;
+        store.Me["act"] = Acts[Act.SelectedIndex].Penalty;
+        Commit();
+        FillFind();
+    }
+
+    void CalibrateClick(object sender, RoutedEventArgs e)
+    {
+        var v = sheet.Where(x => x.Value.Text.Trim() != "").ToDictionary(x => x.Key, x => Core.Num(x.Value.Text));
+        if (v.Count == 0) { Say("先填至少一個數字。"); return; }
+        store.Me = Core.Calibrate(store.Gear, store.Me, v);
+        foreach (var b in sheet.Values) b.Text = "";
+        Commit("校正好了。");
+        FillFind();
+    }
+
+    void QuestDone(object sender, RoutedEventArgs e) { if (MissingQuest() is { } k) { store.Me[k] += 10; Commit("已加上 10%。"); } }
+    void QuestHide(object sender, RoutedEventArgs e) { store.Me.NoQuestHint = true; Commit(); }
+
+    void ExportClick(object sender, RoutedEventArgs e)
+    {
+        try { Clipboard.SetText(store.Export()); Say("備份已複製。"); }
+        catch (ExternalException) { Say("剪貼簿正被別的程式占用，再按一次。"); }
+    }
+
+    void ImportClick(object sender, RoutedEventArgs e)
+    {
+        var n = store.Import(ReadText());
+        if (n < 0) { Say("剪貼簿裡不是備份。先到網頁版按「產生並複製」。"); return; }
+        ready = false;
+        Act.SelectedIndex = Math.Max(0, Array.FindIndex(Acts, a => a.Penalty == store.Me["act"]));
+        ready = true;
+        Refresh();
+        FillFind();
+        Say($"還原了 {n} 件。");
+    }
+
+    // ---------- 搜尋 ----------
+
+    void FindSlotChanged(object sender, SelectionChangedEventArgs e) => FillFind();
+
+    void FillFind()
+    {
+        if (!ready || FindSlot.SelectedIndex < 0) return;
+        var v = Core.Preset(FindSlots[FindSlot.SelectedIndex], store.Gear, store.Me);
+        foreach (var (k, b) in find) if (k is not ("lvl" or "max")) b.Text = v.TryGetValue(k, out var x) ? Core.N(x) : "";
+        find["lvl"].Text = Core.N(store.Me["lvl"]);
+    }
+
+    void LeagueChanged(object sender, RoutedEventArgs e)
+    {
+        store.League = League.Text.Trim() is { Length: > 0 } l ? l : Core.DefaultLeague;
+        League.Text = store.League;
+        Commit();
+    }
+
+    void OpenSearch(object sender, RoutedEventArgs e)
+    {
+        var min = find.Where(x => x.Key is not ("lvl" or "max")).ToDictionary(x => x.Key, x => Core.Num(x.Value.Text));
+        Open(Core.SearchUrl(FindSlots[FindSlot.SelectedIndex], min, store.League, Core.Num(find["lvl"].Text), Core.Num(find["max"].Text)));
+    }
+
+    void Open(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Win32Exception e) { Say("打不開瀏覽器：" + e.Message); }
+    }
+
+    // ---------- 賣 ----------
+
+    void OpenSimilar(object sender, RoutedEventArgs e) { if (store.Sales.TryGetValue(Vm<SaleView>(sender).Id, out var s)) Open(Core.SimilarUrl(s.Item, store.League)); }
+
+    void GrabPrices(object sender, RoutedEventArgs e)
+    {
+        if (!store.Sales.TryGetValue(Vm<SaleView>(sender).Id, out var s)) return;
+        if (Core.Prices(ReadText()) is not { } p) { Say("剪貼簿裡沒有要價。請在交易所結果頁按 Ctrl+A，再按 Ctrl+C。"); return; }
+        s.Seen = string.Join(" ", p.Values.Select(Core.N));
+        s.Currency = p.Currency;
+        Commit($"抓到 {p.Values.Count} 筆{p.Currency}價格。");
+    }
+
+    void ToggleSold(object sender, RoutedEventArgs e) { if (store.Sales.TryGetValue(Vm<SaleView>(sender).Id, out var s)) { s.Sold = !s.Sold; Commit(); } }
+    void RemoveSale(object sender, RoutedEventArgs e) { store.Sales.Remove(Vm<SaleView>(sender).Id); Commit(); }
+
+    // ---------- 視窗 ----------
+
+    double Saved(string k) => store.Window[k] is JsonValue v && v.TryGetValue<double>(out var d) ? d : double.NaN;
+    bool On(string k, bool fallback) => store.Window[k] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+
+    void RestoreBounds_()
+    {
+        double l = Saved("l"), t = Saved("t"), w = Saved("w"), h = Saved("h");
+        if (double.IsNaN(l + t + w + h) || w < MinWidth || h < MinHeight) { WindowStartupLocation = WindowStartupLocation.CenterScreen; return; }
+        Width = w; Height = h;
+        // 螢幕拔掉時，不要開在看不到的地方
+        if (l + w < SystemParameters.VirtualScreenLeft + 60 || l > SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 60
+            || t < SystemParameters.VirtualScreenTop - 10 || t > SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 60) { WindowStartupLocation = WindowStartupLocation.CenterScreen; return; }
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = l; Top = t;
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        if (test) return;
+        hwnd = new WindowInteropHelper(this).Handle;
+        HwndSource.FromHwnd(hwnd)!.AddHook(Hook);
+        Pin.IsChecked = Topmost = On("top", false);
+        Key.IsChecked = On("key", true) && Native.Hotkey(hwnd, true);
+        _ = CheckUpdate();
+    }
+
+    nint Hook(nint h, int msg, nint w, nint l, ref bool handled)
+    {
+        if (msg != Native.WM_HOTKEY || w != Native.HotkeyId) return 0;
+        handled = true;
+        // 每按一次快捷鍵只讀一次剪貼簿，沒有背景監看
+        var t = ReadText();
+        var fresh = t != lastRead && Core.LooksLikeItem(t);
+        if (IsActive && !fresh) { WindowState = WindowState.Minimized; return 0; }
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        if (fresh) { lastRead = t; Take("c", t); }
+        return 0;
+    }
+
+    void DockLeft(object sender, RoutedEventArgs e) { WindowState = WindowState.Normal; Native.Dock(hwnd, true, 430); }
+    void DockRight(object sender, RoutedEventArgs e) { WindowState = WindowState.Normal; Native.Dock(hwnd, false, 430); }
+    void PinClick(object sender, RoutedEventArgs e) { Topmost = Pin.IsChecked == true; store.Window["top"] = Topmost; Commit(Topmost ? "已固定在最上層。遊戲要用視窗化或無邊框全螢幕。" : "已取消置頂。"); }
+
+    void KeyClick(object sender, RoutedEventArgs e)
+    {
+        var on = Key.IsChecked == true;
+        var ok = Native.Hotkey(hwnd, on);
+        if (on && !ok) { Key.IsChecked = false; Say("Ctrl+Shift+D 被其他程式用掉了。"); return; }
+        store.Window["key"] = on;
+        Commit(on ? "快捷鍵已開：Ctrl+Shift+D 叫出視窗，並讀進剛複製的裝備。" : "快捷鍵已關。");
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!test)
+        {
+            var b = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+            (store.Window["l"], store.Window["t"], store.Window["w"], store.Window["h"]) = (b.Left, b.Top, b.Width, b.Height);
+            Native.Hotkey(hwnd, false);
+            Commit();
+        }
+        base.OnClosing(e);
+    }
+
+    // ---------- 更新 ----------
+
+    async Task CheckUpdate()
+    {
+        try
+        {
+            updater = new UpdateManager(new GithubSource("https://github.com/Jkeroromk/KeroTrade", null, false));
+            if (!updater.IsInstalled || await updater.CheckForUpdatesAsync() is not { } u) return;
+            await updater.DownloadUpdatesAsync(u);
+            update = u;
+            Update.Content = $"更新到 {u.TargetFullRelease.Version}";
+            Update.Visibility = Visibility.Visible;
+        }
+        catch (Exception e) { Debug.WriteLine(e); } // 沒網路就下次再查
+    }
+
+    void UpdateClick(object sender, RoutedEventArgs e)
+    {
+        if (updater is null || update is null) return;
+        Commit();
+        updater.ApplyUpdatesAndRestart(update);
+    }
+}

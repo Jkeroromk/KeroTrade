@@ -1,3 +1,5 @@
-node_modules/
-dist/
-smoke.txt
+bin/
+obj/
+publish/
+Releases/
+smoke/

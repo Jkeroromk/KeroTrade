@@ -1,43 +1,49 @@
 name: release
-# package.json 的 version 換成還沒發布過的號碼，推到 main 就會發新版
+# src/KeroTrade.csproj 的 Version 換成還沒發布過的號碼，推到 main 就會發新版
 on:
   push:
-    branches: [main]
   workflow_dispatch:
-concurrency: release
+concurrency: release-${{ github.ref }}
 permissions:
   contents: write
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-dotnet@v4
         with:
-          node-version: 22
+          dotnet-version: 10.0.x
+      - name: 編譯
+        run: dotnet publish src -c Release -r win-x64 --self-contained -o publish -nologo -v q
+      - name: 開起來測一次
+        run: |
+          publish/KeroTrade.exe --smoke "$(cygpath -w "$PWD/smoke")" && code=0 || code=$?
+          cat smoke/result.txt
+          for f in smoke/*.jpg; do echo "IMG $(basename "$f") $(base64 -w0 "$f")"; done
+          exit $code
       - name: 這個版本發過了嗎
         id: v
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        if: github.ref == 'refs/heads/main'
         run: |
-          v=$(node -p "require('./package.json').version")
-          echo "tag=v$v" >> "$GITHUB_OUTPUT"
-          if gh release view "v$v" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx latest.yml; then echo "new=false"; else echo "new=true"; fi >> "$GITHUB_OUTPUT"
-      - run: npm install --no-audit --no-fund
-      - name: 開起來測一次
-        shell: bash
-        run: npx electron . --smoke 2>&1 | tee smoke.txt; test ${PIPESTATUS[0]} -eq 0
-      - name: 打包
-        run: npx electron-builder --win --publish never
-      - name: 發布到 Release
+          v=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/KeroTrade.csproj)
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx releases.win.json; then echo "new=false"; else echo "new=true"; fi >> "$GITHUB_OUTPUT"
+      - name: 打包並發布
         if: steps.v.outputs.new == 'true'
-        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.v.outputs.tag }}
+          V: ${{ steps.v.outputs.v }}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "KeroTrade $TAG" --notes "下載 KeroTrade-Setup 開頭的 exe，打開就會安裝。之後有新版會自動更新。"
-          # latest.yml 最後傳，自動更新才不會抓到還沒傳完的版本
-          gh release upload "$TAG" dist/KeroTrade-Setup-*.exe dist/KeroTrade-Setup-*.exe.blockmap --clobber
-          gh release upload "$TAG" dist/latest.yml --clobber
+          dotnet tool install -g vpk
+          vpk pack --packId KeroTrade --packVersion "$V" --packDir publish --mainExe KeroTrade.exe --packTitle "KeroTrade 剔骨市集小幫手" --packAuthors Jkeroromk --icon src/icon.ico --noPortable --outputDir Releases
+          ls -la Releases
+          mv Releases/KeroTrade-win-Setup.exe "Releases/KeroTrade-Setup-$V.exe"
+          gh release view "v$V" >/dev/null 2>&1 || gh release create "v$V" --target "$GITHUB_SHA" --title "KeroTrade $V" --notes-file NOTES.md
+          # releases.win.json 最後傳，自動更新才不會抓到還沒傳完的版本
+          gh release upload "v$V" "Releases/KeroTrade-Setup-$V.exe" Releases/*.nupkg --clobber
+          gh release upload "v$V" Releases/releases.win.json --clobber
