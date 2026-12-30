@@ -1,7 +1,10 @@
 name: release
+# package.json 的 version 換成還沒發布過的號碼，推到 main 就會發新版
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+  workflow_dispatch:
+concurrency: release
 permissions:
   contents: write
 jobs:
@@ -12,11 +15,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: 這個版本發過了嗎
+        id: v
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if gh release view "v$v" >/dev/null 2>&1; then echo "new=false"; else echo "new=true"; fi >> "$GITHUB_OUTPUT"
       - run: npm install --no-audit --no-fund
       - name: 開起來測一次
         shell: bash
         run: npx electron . --smoke 2>&1 | tee smoke.txt; test ${PIPESTATUS[0]} -eq 0
       - name: 打包並上傳到 Release
+        if: steps.v.outputs.new == 'true'
         run: npx electron-builder --win --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -37,6 +37,6 @@ npm install
 npm start
 ```
 
-改 `package.json` 的 `version`，推一個同號的 tag（例如 `v1.0.1`），GitHub Actions 就會測試、打包並發布 Release。
+改 `package.json` 的 `version`（例如 `1.0.1`）再推到 `main`，GitHub Actions 就會測試、打包並發布 Release。
 
 這是玩家自製的非官方工具，與 Grinding Gear Games 無關，也未獲其認可。
