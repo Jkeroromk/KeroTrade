@@ -85,7 +85,7 @@ static class Smoke
         win.Go("sell");
         win.FromClipboard(Gloves, Native.Source.Game); win.FromClipboard(Gloves, Native.Source.Game);
         Is("賣同一件只算一次", again.Sales.Count, 2);
-        win.FromClipboard(Boots, Native.Source.Browser);
+        win.FromClipboard(Boots.Replace("+60", "+61"), Native.Source.Browser);
         Is("交易所複製的進看裝備", win.ViewLook.Visibility, Visibility.Visible);
         win.Go("sell");
         Pic(win, "sell");
@@ -96,15 +96,6 @@ static class Smoke
         win.Go("settings");
         Pic(win, "settings");
 
-        var pw = new PriceWindow(g, again.League, _ => { }, _ => { });
-        var read = pw.TestRead("""<input autofocus><div data-field="price"><span>Asking Price:</span><br><span>5</span><span>×</span><img alt="exalted"></div><div data-field="price"><span>7</span><span>×</span><img alt="exalted"></div>""");
-        var frame = new DispatcherFrame();
-        read.ContinueWith(_ => frame.Continue = false);
-        var stop = new DispatcherTimer(TimeSpan.FromSeconds(40), DispatcherPriority.Normal, (_, _) => frame.Continue = false, win.Dispatcher);
-        Dispatcher.PushFrame(frame);
-        stop.Stop();
-        Is("查價視窗讀得到價格", read.IsCompletedSuccessfully ? read.Result.Replace("\n", " ") : read.Exception?.InnerException?.Message ?? "逾時", "~b/o 5 exalted ~b/o 7 exalted");
-        pw.Close();
         win.Close();
 
         var empty = new Store(Path.Combine(dir, "empty.json"));
@@ -116,6 +107,19 @@ static class Smoke
         first.FromClipboard(s.Export(), Native.Source.Browser);
         Is("登記時複製備份就還原", empty.Gear.Count >= 4 && empty.Me.Calibrated, true);
         first.Close();
+
+        // WebView2 要在訊息迴圈跑起來之後才能用
+        var got = "逾時";
+        app.Startup += async (_, _) =>
+        {
+            var pw = new PriceWindow(g, again.League, _ => { }, _ => { });
+            try { got = await pw.TestRead("""<input autofocus><div data-field="price"><span>Asking Price:</span><br><span>5</span><span>×</span><img alt="exalted"></div><div data-field="price"><span>7</span><span>×</span><img alt="exalted"></div>""").WaitAsync(TimeSpan.FromSeconds(40)); }
+            catch (Exception e) { got = e.Message; }
+            pw.Close();
+            app.Shutdown();
+        };
+        app.Run();
+        Is("查價視窗讀得到價格", got.Replace("\n", " "), "~b/o 5 exalted ~b/o 7 exalted");
     }
 
     static void Shot(MainWindow win, string path)
