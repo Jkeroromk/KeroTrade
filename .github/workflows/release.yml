@@ -27,6 +27,29 @@ jobs:
           cat smoke/result.txt
           for f in smoke/*.jpg; do echo "IMG $(basename "$f") $(base64 -w0 "$f")"; done
           exit $code
+      - name: 自動讀取測試（假的遊戲視窗按複製）
+        shell: powershell
+        run: |
+          $app = Start-Process publish\KeroTrade.exe -PassThru
+          Start-Sleep 8
+          $dir = "$env:RUNNER_TEMP\fake"; New-Item -ItemType Directory $dir | Out-Null
+          Copy-Item "$PSHOME\powershell.exe" "$dir\PathOfExileTest.exe"
+          [IO.File]::WriteAllText("$dir\fake.ps1", @'
+          Add-Type -AssemblyName System.Windows.Forms
+          $f = New-Object Windows.Forms.Form -Property @{ Text = 'fake game'; TopMost = $true }
+          $t = New-Object Windows.Forms.Timer -Property @{ Interval = 3000 }
+          $script:n = 0
+          $t.Add_Tick({ $script:n++; if ($script:n -eq 1) { $f.Activate(); [Windows.Forms.Clipboard]::SetText("Item Class: Gloves`r`nRarity: Rare`r`nAuto Copied`r`nMail Gauntlets`r`n--------`r`n+77 to maximum Life") } else { $f.Close() } })
+          $f.Add_Shown({ $f.Activate(); $t.Start() })
+          [Windows.Forms.Application]::Run($f)
+          '@)
+          Start-Process "$dir\PathOfExileTest.exe" "-STA -ExecutionPolicy Bypass -File `"$dir\fake.ps1`"" -Wait
+          Start-Sleep 2
+          $json = "$env:APPDATA\KeroTrade\data.json"
+          $got = (Test-Path $json) -and ((Get-Content $json -Raw) -match 'Auto Copied')
+          "RESULT autoread=$got alive=$(-not $app.HasExited)"
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          if (-not $got) { exit 1 }
       - name: 這個版本發過了嗎
         id: v
         if: github.ref == 'refs/heads/main'
