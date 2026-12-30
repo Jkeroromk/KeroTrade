@@ -120,7 +120,7 @@ static class Smoke
             catch (Exception e) { got = e.Message; }
             Is("查價視窗讀得到價格", got.Replace("\n", " "), "~b/o 5 exalted ~b/o 7 exalted");
             pw.Close();
-            Is("查價視窗關得掉", pw.IsLoaded, false);
+            Is("查價視窗關得掉", app.Windows.OfType<PriceWindow>().Any(), false);
             app.Shutdown();
         });
         app.Run();
