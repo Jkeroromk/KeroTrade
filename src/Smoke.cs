@@ -113,7 +113,7 @@ static class Smoke
 
         // WebView2 要在訊息迴圈跑起來之後才能用
         var got = "逾時";
-        app.Startup += async (_, _) =>
+        app.Dispatcher.BeginInvoke(async () =>
         {
             var pw = new PriceWindow(g, again.League, _ => { }, _ => { });
             try { got = await pw.TestRead("""<input autofocus><div data-field="price"><span>Asking Price:</span><br><span>5</span><span>×</span><img alt="exalted"></div><div data-field="price"><span>7</span><span>×</span><img alt="exalted"></div>""").WaitAsync(TimeSpan.FromSeconds(40)); }
@@ -122,7 +122,7 @@ static class Smoke
             pw.Close();
             Is("查價視窗關得掉", pw.IsLoaded, false);
             app.Shutdown();
-        };
+        });
         app.Run();
         Is("程式結束", true, true);
     }
