@@ -39,7 +39,7 @@ jobs:
         env:
           V: ${{ steps.v.outputs.v }}
         run: |
-          dotnet tool install -g vpk
+          dotnet tool install -g vpk --version 1.2.161 # 要和 csproj 的 Velopack 同版
           vpk pack --packId KeroTrade --packVersion "$V" --packDir publish --mainExe KeroTrade.exe --packTitle "KeroTrade 剔骨市集小幫手" --packAuthors Jkeroromk --icon src/icon.ico --noPortable --outputDir Releases
           ls -la Releases
           mv Releases/KeroTrade-win-Setup.exe "Releases/KeroTrade-Setup-$V.exe"
@@ -47,3 +47,34 @@ jobs:
           # releases.win.json 最後傳，自動更新才不會抓到還沒傳完的版本
           gh release upload "v$V" "Releases/KeroTrade-Setup-$V.exe" Releases/*.nupkg --clobber
           gh release upload "v$V" Releases/releases.win.json --clobber
+  # 在乾淨的 Windows 上裝新版，再裝 2.0.0 看它會不會自己抓到新版
+  verify:
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: 安裝和自動更新
+        shell: pwsh
+        run: |
+          $new = gh release view --json tagName --jq .tagName
+          $dir = "$env:LOCALAPPDATA\KeroTrade"
+          function Install($tag) {
+            gh release download $tag -p 'KeroTrade-Setup-*.exe' -D $tag
+            $p = Start-Process (Get-ChildItem "$tag\*.exe").FullName '--silent' -PassThru -Wait
+            Get-Process KeroTrade -ErrorAction SilentlyContinue | Stop-Process -Force
+            "RESULT install $tag exit=$($p.ExitCode) version=$((Get-Item "$dir\current\KeroTrade.exe").VersionInfo.ProductVersion)"
+          }
+          Install v2.0.0
+          $app = Start-Process "$dir\current\KeroTrade.exe" -PassThru
+          $want = "$dir\packages\KeroTrade-$($new.TrimStart('v'))-full.nupkg"
+          for ($i = 0; $i -lt 40 -and -not (Test-Path $want); $i++) { Start-Sleep 3 }
+          "RESULT running=$(-not $app.HasExited) window='$((Get-Process -Id $app.Id).MainWindowTitle)' downloaded=$(Test-Path $want)"
+          Get-ChildItem "$dir\packages" | ForEach-Object { "RESULT file $($_.Name) $($_.Length)" }
+          Stop-Process -Id $app.Id -Force
+          & "$dir\Update.exe" uninstall --silent
+          Start-Sleep 5
+          Install $new
+          if ($new -ne 'v2.0.0' -and -not (Test-Path $want) -and -not (Test-Path "$dir\current\KeroTrade.exe")) { exit 1 }
