@@ -1,0 +1,23 @@
+{
+  "name": "kerotrade",
+  "productName": "KeroTrade",
+  "version": "1.0.0",
+  "description": "流亡黯道 2 剔骨市集小幫手：裝備比較、交易所搜尋連結、賣價建議",
+  "author": "Jkeroromk",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke",
+    "dist": "electron-builder --win"
+  },
+  "dependencies": { "electron-updater": "^6.3.0" },
+  "devDependencies": { "electron": "^38.0.0", "electron-builder": "^26.0.0" },
+  "build": {
+    "appId": "com.jkeroromk.kerotrade",
+    "files": ["main.js", "preload.js", "app/**"],
+    "win": { "target": "nsis", "icon": "build/icon.png" },
+    "nsis": { "oneClick": true, "perMachine": false, "artifactName": "KeroTrade-Setup-${version}.${ext}" },
+    "publish": { "provider": "github", "owner": "Jkeroromk", "repo": "KeroTrade", "releaseType": "release" }
+  }
+}
