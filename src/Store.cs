@@ -22,7 +22,7 @@ public sealed class Sale
 {
     public required Item Item;
     public string Seen = "", Ask = "", Currency = "崇高石";
-    public bool Sold;
+    public bool Listed, Sold;
 }
 
 /// <summary>存在 %APPDATA%\KeroTrade\data.json，格式和 1.0 相同，舊資料直接沿用。</summary>
@@ -49,6 +49,7 @@ public sealed class Store
             League = Str(o["league"]) is { Length: > 0 } l ? l : League;
             foreach (var (k, n) in o["docs"] as JsonObject ?? []) if (n is JsonObject d) Put(k, d);
             foreach (var k in Candidates.GroupBy(c => c.Value.Text).SelectMany(g => g.Skip(1)).Select(c => c.Key).ToList()) Candidates.Remove(k);
+            foreach (var k in Sales.Where(s => !s.Value.Sold).GroupBy(s => s.Value.Item.Text).SelectMany(g => g.OrderByDescending(s => s.Value.Ask != "").Skip(1)).Select(s => s.Key).ToList()) Sales.Remove(k);
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException)
         {
@@ -76,14 +77,14 @@ public sealed class Store
         {
             case "gear" when Core.Slots.Any(s => s.Key == p[1]): Gear[p[1]] = it; return true;
             case "cands" when !it.Unknown: Candidates[p[1]] = it; return true;
-            case "sales": Sales[p[1]] = new Sale { Item = it, Seen = Str(d["seen"]), Ask = Str(d["ask"]), Currency = Str(d["cur"]) is { Length: > 0 } c ? c : "崇高石", Sold = Flag(d["sold"]) }; return true;
+            case "sales": Sales[p[1]] = new Sale { Item = it, Seen = Str(d["seen"]), Ask = Str(d["ask"]), Currency = Str(d["cur"]) is { Length: > 0 } c ? c : "崇高石", Listed = Flag(d["listed"]), Sold = Flag(d["sold"]) }; return true;
             default: return false;
         }
     }
 
     JsonObject MeJson() { var o = new JsonObject(); foreach (var k in Character.Keys) o[k] = Me[k]; if (Me.NoQuestHint) o["noq"] = true; return o; }
     static JsonObject T(Item i) => new() { ["text"] = i.Text };
-    static JsonObject T(Sale s) => new() { ["text"] = s.Item.Text, ["seen"] = s.Seen, ["ask"] = s.Ask, ["cur"] = s.Currency, ["sold"] = s.Sold };
+    static JsonObject T(Sale s) => new() { ["text"] = s.Item.Text, ["seen"] = s.Seen, ["ask"] = s.Ask, ["cur"] = s.Currency, ["listed"] = s.Listed, ["sold"] = s.Sold };
 
     public void Save()
     {
@@ -101,6 +102,22 @@ public sealed class Store
     {
         JsonObject Map<V>(Dictionary<string, V> d, Func<V, JsonObject> f) { var o = new JsonObject(); foreach (var (k, v) in d) o[k] = f(v); return o; }
         return new JsonObject { ["v"] = 1, ["me"] = MeJson(), ["gear"] = Map(Gear, T), ["cands"] = Map(Candidates, T), ["sales"] = Map(Sales, T) }.ToJsonString(Json);
+    }
+
+    public static bool IsBackup(string? t) => t is not null && Regex.IsMatch(t, @"^\s*\{\s*""v""\s*:\s*1\s*,") && t.Contains("\"gear\"");
+
+    /// <summary>記下現在的樣子，給「復原」用。</summary>
+    public Action Snapshot()
+    {
+        var (g, c, m) = (Gear.ToList(), Candidates.ToList(), Me.Clone());
+        var s = Sales.Select(x => (x.Key, V: new Sale { Item = x.Value.Item, Seen = x.Value.Seen, Ask = x.Value.Ask, Currency = x.Value.Currency, Listed = x.Value.Listed, Sold = x.Value.Sold })).ToList();
+        return () =>
+        {
+            Gear.Clear(); Candidates.Clear(); Sales.Clear(); Me = m;
+            foreach (var (k, v) in g) Gear[k] = v;
+            foreach (var (k, v) in c) Candidates[k] = v;
+            foreach (var (k, v) in s) Sales[k] = v;
+        };
     }
 
     /// <summary>讀網頁版或另一台電腦的備份，回傳還原幾件；不是備份就回傳 -1。</summary>

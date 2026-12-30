@@ -74,6 +74,17 @@ static class Smoke
         Is("重複的不再加", again.Candidates.Count, 1);
         win.Take("c", OldGloves);
         Is("身上那件不比", again.Candidates.Count, 1);
+        win.Tabs.SelectedIndex = 3;
+        win.FromClipboard(Gloves, Native.Source.Game); win.FromClipboard(Gloves, Native.Source.Game);
+        Is("賣同一件只算一次", again.Sales.Count, 2);
+        win.FromClipboard("隨便的文字", Native.Source.Browser);
+        win.FromClipboard("~b/o 2 exalted ~b/o 5 exalted ~b/o 6 exalted ~b/o 9 exalted", Native.Source.Browser);
+        Is("價格自動填", again.Sales.Values.Last().Ask, "5");
+        win.FromClipboard(Boots.Replace("+60", "+61"), Native.Source.Browser);
+        Is("交易所複製的進比較", again.Candidates.Count, 2);
+        win.Tabs.SelectedIndex = 1;
+        win.FromClipboard(Ring.Replace("42", "44"), Native.Source.Game);
+        Is("裝備頁更新身上的", again.Gear["ring1"].S["life"], 44.0);
         foreach (var (i, name) in new[] { "compare", "gear", "search", "sell" }.Index())
         {
             win.Tabs.SelectedIndex = i;
@@ -87,8 +98,8 @@ static class Smoke
         var empty = new Store(Path.Combine(dir, "empty.json"));
         var first = new MainWindow(empty, test: true);
         first.Show();
-        first.Take("c", Gloves);
-        first.Take("g", Ring); first.Take("g", Ring.Replace("42", "43"));
+        first.FromClipboard(Gloves, Native.Source.Browser);
+        first.FromClipboard(Ring, Native.Source.Game); first.FromClipboard(Ring.Replace("42", "43"), Native.Source.Game);
         Is("兩個戒指分開放", empty.Gear.ContainsKey("ring1") && empty.Gear.ContainsKey("ring2"), true);
         first.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         Shot(first, Path.Combine(dir, "first.jpg"));
