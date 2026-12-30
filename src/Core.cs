@@ -19,7 +19,7 @@ public sealed class Item
     public string Summary => Stats.Any() ? string.Join("、", Stats) : "沒有讀到有用的屬性";
 }
 
-public sealed record Judgement(string Slot, double Score, Dictionary<string, double> Diff, List<string> Alerts);
+public sealed record Judgement(string Slot, double Score, Dictionary<string, double> Diff, List<string> Alerts, Dictionary<string, double> Now, Dictionary<string, double> After);
 
 public static class Core
 {
@@ -223,7 +223,7 @@ public static class Core
             gear.TryGetValue(it.Slot, out var cur);
             var df = it.S.ToDictionary(x => x.Key, x => Math.Round(x.Value - (cur?.S[x.Key] ?? 0), 1));
             if (cur is null) alerts.Add($"還不知道你身上的{SlotName(it.Slot)}是哪件，先登記才能比。");
-            return new(it.Slot, Weight.Sum(w => df[w.Key] * w.Value), df, alerts);
+            return new(it.Slot, Weight.Sum(w => df[w.Key] * w.Value), df, alerts, it.S.ToDictionary(x => x.Key, x => cur?.S[x.Key] ?? 0), it.S);
         }
         var now = Total(gear, me);
         string slot = it.Slot; double best = double.NegativeInfinity; Dictionary<string, double> o = now;
@@ -247,7 +247,7 @@ public static class Core
         if (d["spirit"] < 0) alerts.Add($"少 {N(-d["spirit"])} 精魂，常駐技能可能開不滿。");
         if (!gear.TryGetValue(slot, out var old)) alerts.Add($"還不知道你身上的{SlotName(slot)}是哪件，先登記才能比。");
         else if (old.Unique) alerts.Add("身上那件是傳奇，特殊效果沒算進分數，要自己衡量。");
-        return new(slot, best, d, alerts);
+        return new(slot, best, d, alerts, now, o);
     }
 
     // ---------- 交易所 ----------
@@ -262,6 +262,7 @@ public static class Core
         ["life"] = "explicit.stat_3299347043", ["ms"] = "explicit.stat_2250533757", ["spirit"] = "explicit.stat_3981240776",
         ["fire"] = "pseudo.pseudo_total_fire_resistance", ["cold"] = "pseudo.pseudo_total_cold_resistance", ["light"] = "pseudo.pseudo_total_lightning_resistance",
         ["ele"] = "pseudo.pseudo_total_elemental_resistance", ["as"] = "explicit.stat_681332047", ["melee"] = "explicit.stat_9187492",
+        ["str"] = "explicit.stat_4080418644", ["dex"] = "explicit.stat_3261801346", ["int"] = "explicit.stat_328541901", ["mana"] = "explicit.stat_1050105434", ["acc"] = "explicit.stat_803737631",
     };
     public const string DefaultLeague = "Conquerors of Wraeclast";
 
@@ -290,13 +291,27 @@ public static class Core
         return "https://www.pathofexile.com/trade2/search/poe2/" + Uri.EscapeDataString(league) + "?q=" + Uri.EscapeDataString(q.ToJsonString());
     }
 
-    /// <summary>找和這件差不多的，數值放寬到八成。</summary>
-    public static string SimilarUrl(Item i, string league)
+    /// <summary>找和這件差不多的。傳奇用全部屬性去找，才會找到同一件。</summary>
+    public static string SimilarUrl(Item i, string league, double loose = .8)
     {
         var m = new Dictionary<string, double>();
-        void Add(string k, double v, double f = .8) { if (v > 0) m[k] = Math.Floor(v * f); }
-        Add("life", i.S["life"]); Add("ele", Elements.Sum(e => i.S[e])); Add("ms", i.S["ms"], 1); Add("spirit", i.S["spirit"]); Add("melee", i.S["melee"], 1); Add("pdps", i.S["pdps"]);
+        void Add(string k, double v, double? f = null) { if (v > 0) m[k] = Math.Floor(v * (f ?? loose)); }
+        Add("life", i.S["life"]); Add("ele", Elements.Sum(e => i.S[e])); Add("ms", i.S["ms"], loose < .8 ? .8 : 1); Add("spirit", i.S["spirit"]); Add("melee", i.S["melee"], 1); Add("pdps", i.S["pdps"]);
+        if (i.Unique) foreach (var k in new[] { "str", "dex", "int", "mana", "acc" }) Add(k, i.S[k], loose - .2);
         return SearchUrl(i.Slot, m, league, unique: i.Unique);
+    }
+
+    /// <summary>不用查價就先猜值不值得賣：0 丟、1 可以查、2 值得查。</summary>
+    public static (int Level, string Why) Worth(Item i)
+    {
+        var s = i.S;
+        var good = new List<string>();
+        void If(bool ok, string k) { if (ok) good.Add($"{Label(k)} {N(s[k])}{(Percent.Contains(k) ? "%" : "")}"); }
+        If(s["life"] >= 90, "life"); If(s["ms"] >= 30, "ms"); If(s["spirit"] >= 30, "spirit"); If(s["melee"] >= 3, "melee"); If(s["pdps"] >= 200, "pdps"); If(s["as"] >= 12, "as");
+        foreach (var e in Elements) If(s[e] >= 35, e);
+        if (Elements.Sum(e => s[e]) is >= 70 and var all) good.Add($"三抗共 {N(all)}%");
+        if (i.Unique) return (1, "傳奇裝備，要查才知道");
+        return good.Count switch { 0 => (0, "沒有特別高的屬性"), 1 => (1, good[0] + " 不錯"), _ => (2, string.Join("、", good.Take(3)) + " 都不錯") };
     }
 
     /// <summary>照缺的抗性先填好搜尋條件。</summary>

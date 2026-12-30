@@ -64,57 +64,69 @@ static class Smoke
         var url = Uri.UnescapeDataString(Core.SearchUrl("gloves", Core.Preset("gloves", s.Gear, s.Me), s.League, 52));
         Is("搜尋連結", url.Contains("armour.gloves") && url.Contains("\"max\":52"), true);
         log.AppendLine(url);
+        var same = Uri.UnescapeDataString(Core.SimilarUrl(Core.Parse(Boots + "\n+20 to Dexterity"), s.League));
+        Is("傳奇用全部屬性找", same.Contains("stat_3261801346") && same.Contains("unique"), true);
+        Is("值不值得賣", $"{Core.Worth(g).Level} {Core.Worth(Core.Parse(Ring)).Level} {Core.Worth(b).Level}", "1 0 1");
 
         var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.InitializeComponent();
         var win = new MainWindow(again, test: true);
         win.Show();
-        win.Take("c", Gloves);
-        win.Take("c", Gloves);
-        Is("重複的不再加", again.Candidates.Count, 1);
-        win.Take("c", OldGloves);
-        Is("身上那件不比", again.Candidates.Count, 1);
-        win.Tabs.SelectedIndex = 3;
+        void Idle() { win.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle); Thread.Sleep(250); win.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle); }
+        void Pic(MainWindow w2, string name) { Idle(); Shot(w2, Path.Combine(dir, name + ".jpg")); }
+        Pic(win, "empty");
+        win.FromClipboard(Boots.Replace("+60", "+30"), Native.Source.Browser);
+        win.FromClipboard(Gloves.Split("\n--------\n備註")[0], Native.Source.Game);
+        win.FromClipboard(Gloves.Split("\n--------\n備註")[0], Native.Source.Game);
+        Is("重複的不再加", again.Candidates.Count, 2);
+        win.FromClipboard(OldGloves, Native.Source.Game);
+        Is("身上那件不比", again.Candidates.Count, 2);
+        Pic(win, "look");
+        win.Go("sell");
         win.FromClipboard(Gloves, Native.Source.Game); win.FromClipboard(Gloves, Native.Source.Game);
         Is("賣同一件只算一次", again.Sales.Count, 2);
-        win.FromClipboard("隨便的文字", Native.Source.Browser);
-        win.FromClipboard("~b/o 2 exalted ~b/o 5 exalted ~b/o 6 exalted ~b/o 9 exalted", Native.Source.Browser);
-        Is("價格自動填", again.Sales.Values.Last().Ask, "5");
-        win.FromClipboard(Boots.Replace("+60", "+61"), Native.Source.Browser);
-        Is("交易所複製的進比較", again.Candidates.Count, 2);
-        win.Tabs.SelectedIndex = 1;
+        win.FromClipboard(Boots, Native.Source.Browser);
+        Is("交易所複製的進看裝備", win.ViewLook.Visibility, Visibility.Visible);
+        win.Go("sell");
+        Pic(win, "sell");
+        win.Go("gear");
         win.FromClipboard(Ring.Replace("42", "44"), Native.Source.Game);
-        Is("裝備頁更新身上的", again.Gear["ring1"].S["life"], 44.0);
-        foreach (var (i, name) in new[] { "compare", "gear", "search", "sell" }.Index())
-        {
-            win.Tabs.SelectedIndex = i;
-            win.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-            Thread.Sleep(400);
-            win.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-            Shot(win, Path.Combine(dir, name + ".jpg"));
-        }
+        Is("我身上頁更新身上的", again.Gear["ring1"].S["life"], 44.0);
+        Pic(win, "gear");
+        win.Go("settings");
+        Pic(win, "settings");
+
+        var pw = new PriceWindow(g, again.League, _ => { }, _ => { });
+        var read = pw.TestRead("""<input autofocus><div data-field="price"><span>Asking Price:</span><br><span>5</span><span>×</span><img alt="exalted"></div><div data-field="price"><span>7</span><span>×</span><img alt="exalted"></div>""");
+        var frame = new DispatcherFrame();
+        read.ContinueWith(_ => frame.Continue = false);
+        var stop = new DispatcherTimer(TimeSpan.FromSeconds(40), DispatcherPriority.Normal, (_, _) => frame.Continue = false, win.Dispatcher);
+        Dispatcher.PushFrame(frame);
+        stop.Stop();
+        Is("查價視窗讀得到價格", read.IsCompletedSuccessfully ? read.Result.Replace("\n", " ") : read.Exception?.InnerException?.Message ?? "逾時", "~b/o 5 exalted ~b/o 7 exalted");
+        pw.Close();
         win.Close();
 
         var empty = new Store(Path.Combine(dir, "empty.json"));
         var first = new MainWindow(empty, test: true);
         first.Show();
-        first.FromClipboard(Gloves, Native.Source.Browser);
         first.FromClipboard(Ring, Native.Source.Game); first.FromClipboard(Ring.Replace("42", "43"), Native.Source.Game);
         Is("兩個戒指分開放", empty.Gear.ContainsKey("ring1") && empty.Gear.ContainsKey("ring2"), true);
-        first.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-        Shot(first, Path.Combine(dir, "first.jpg"));
+        Pic(first, "first");
+        first.FromClipboard(s.Export(), Native.Source.Browser);
+        Is("登記時複製備份就還原", empty.Gear.Count >= 4 && empty.Me.Calibrated, true);
         first.Close();
     }
 
     static void Shot(MainWindow win, string path)
     {
         var r = win.Root;
-        int w = (int)r.ActualWidth + 12, h = (int)r.ActualHeight + 8;
+        int w = (int)r.ActualWidth, h = (int)r.ActualHeight;
         var v = new DrawingVisual();
         using (var d = v.RenderOpen())
         {
             d.DrawRectangle(new SolidColorBrush(Color.FromRgb(32, 32, 32)), null, new Rect(0, 0, w, h));
-            d.DrawRectangle(new VisualBrush(r) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(12, 8, w - 12, h - 8));
+            d.DrawRectangle(new VisualBrush(r) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, w, h));
         }
         var bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
         bmp.Render(v);
