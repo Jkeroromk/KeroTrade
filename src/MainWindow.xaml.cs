@@ -215,7 +215,7 @@ public partial class MainWindow : Window
             LookName.Foreground = Palette.Rarity(i);
             (WearText.Text, WearText.Foreground, WearBox.Background) = (v.Text, v.Brush, v.Box);
             SellText.Foreground = Palette.Ink;
-            SellText.Text = i.Price is not null ? "" : worth.Level switch { 0 => $"拿去賣大概不值錢，{worth.Why}。", 1 => $"可以查查看賣多少，{worth.Why}。", _ => $"可能很值錢，{worth.Why}。" };
+            SellText.Text = i.Price is not null || v.Better ? "" : worth.Level switch { 0 => $"拿去賣大概不值錢，{worth.Why}。", 1 => $"可以查查看賣多少，{worth.Why}。", _ => $"可能很值錢，{worth.Why}。" };
             SellText.Visibility = V(SellText.Text != "");
             ShowDiff(i, j, known);
             Alerts.ItemsSource = known ? j.Alerts : [];
