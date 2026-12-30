@@ -9,6 +9,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     defaults:
@@ -22,11 +23,16 @@ jobs:
       - name: 編譯
         run: dotnet publish src -c Release -r win-x64 --self-contained -o publish -nologo -v q
       - name: 開起來測一次
+        shell: pwsh
+        timeout-minutes: 5
         run: |
-          publish/KeroTrade.exe --smoke "$(cygpath -w "$PWD/smoke")" && code=0 || code=$?
-          cat smoke/result.txt
-          for f in smoke/*.jpg; do echo "IMG $(basename "$f") $(base64 -w0 "$f")"; done
-          exit $code
+          $p = Start-Process publish/KeroTrade.exe "--smoke `"$PWD/smoke`"" -PassThru
+          $done = $p.WaitForExit(150000)
+          Get-Content smoke/result.txt
+          foreach ($f in Get-ChildItem smoke/*.jpg) { "IMG $($f.Name) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($f)))" }
+          if (-not $done) { "FAIL 測試逾時"; Stop-Process -Id $p.Id -Force; Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force; exit 1 }
+          "RESULT smoke exit=$($p.ExitCode)"
+          exit $p.ExitCode
       - name: 自動讀取測試（假的遊戲視窗按複製）
         shell: powershell
         run: |

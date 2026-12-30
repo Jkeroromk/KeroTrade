@@ -17,17 +17,20 @@ static class Smoke
     const string Ring = "物品種類: 戒指\n稀有度: 稀有\n測試 戒指\n黃玉戒指\n--------\n需求: 等級 19\n--------\n+23%閃電抗性\n--------\n+10點智慧\n+42最大生命";
 
     static readonly StringBuilder log = new();
+    static string logFile = "";
     static bool ok = true;
     static void Is<T>(string what, T got, T want)
     {
         var pass = EqualityComparer<T>.Default.Equals(got, want);
         ok &= pass;
         log.AppendLine($"{(pass ? "ok  " : "FAIL")} {what}: {got}{(pass ? "" : $"（應為 {want}）")}");
+        File.WriteAllText(logFile, log.ToString()); // 卡住時也看得到做到哪
     }
 
     public static int Run(string dir)
     {
         Directory.CreateDirectory(dir);
+        logFile = Path.Combine(dir, "result.txt");
         try { Check(dir); }
         catch (Exception e) { ok = false; log.AppendLine(e.ToString()); }
         File.WriteAllText(Path.Combine(dir, "result.txt"), log.ToString());
@@ -115,11 +118,13 @@ static class Smoke
             var pw = new PriceWindow(g, again.League, _ => { }, _ => { });
             try { got = await pw.TestRead("""<input autofocus><div data-field="price"><span>Asking Price:</span><br><span>5</span><span>×</span><img alt="exalted"></div><div data-field="price"><span>7</span><span>×</span><img alt="exalted"></div>""").WaitAsync(TimeSpan.FromSeconds(40)); }
             catch (Exception e) { got = e.Message; }
+            Is("查價視窗讀得到價格", got.Replace("\n", " "), "~b/o 5 exalted ~b/o 7 exalted");
             pw.Close();
+            Is("查價視窗關得掉", pw.IsLoaded, false);
             app.Shutdown();
         };
         app.Run();
-        Is("查價視窗讀得到價格", got.Replace("\n", " "), "~b/o 5 exalted ~b/o 7 exalted");
+        Is("程式結束", true, true);
     }
 
     static void Shot(MainWindow win, string path)
