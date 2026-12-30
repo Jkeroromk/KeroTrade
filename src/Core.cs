@@ -222,7 +222,7 @@ public static class Core
         {
             gear.TryGetValue(it.Slot, out var cur);
             var df = it.S.ToDictionary(x => x.Key, x => Math.Round(x.Value - (cur?.S[x.Key] ?? 0), 1));
-            if (cur is null) alerts.Add("這格還沒填，先把身上那件貼進來才準。");
+            if (cur is null) alerts.Add($"還不知道你身上的{SlotName(it.Slot)}是哪件，先登記才能比。");
             return new(it.Slot, Weight.Sum(w => df[w.Key] * w.Value), df, alerts);
         }
         var now = Total(gear, me);
@@ -234,18 +234,18 @@ public static class Core
             if (n > best) (slot, best, o) = (sl, n, x);
         }
         var d = Labels.ToDictionary(x => x.Key, x => Math.Round(o[x.Key] - now[x.Key], 1));
-        foreach (var a in Attrs)
+        if (me.Calibrated) foreach (var a in Attrs)
         {
             var have = o[a] - it.S[a];
             if (it.Req[a] > have) alerts.Add($"{Label(a)}需要 {N(it.Req[a])}，換上時你只有 {N(have)}，差 {N(it.Req[a] - have)}。");
         }
-        foreach (var (k, g) in gear)
+        if (me.Calibrated) foreach (var (k, g) in gear)
             if (k != slot && !SecondSet(k))
                 foreach (var a in Attrs)
                     if (g.Req[a] > o[a] - g.S[a]) alerts.Add($"換掉後{Label(a)}不夠穿{SlotName(k)}（要 {N(g.Req[a])}）。");
-        if (it.ReqLevel > me["lvl"]) alerts.Add($"需要等級 {it.ReqLevel}，你現在 {N(me["lvl"])}。");
+        if (me.Calibrated && it.ReqLevel > me["lvl"]) alerts.Add($"需要等級 {it.ReqLevel}，你現在 {N(me["lvl"])}。");
         if (d["spirit"] < 0) alerts.Add($"少 {N(-d["spirit"])} 精魂，常駐技能可能開不滿。");
-        if (!gear.TryGetValue(slot, out var old)) alerts.Add("這格還沒填，先把身上那件貼進來才準。");
+        if (!gear.TryGetValue(slot, out var old)) alerts.Add($"還不知道你身上的{SlotName(slot)}是哪件，先登記才能比。");
         else if (old.Unique) alerts.Add("身上那件是傳奇，特殊效果沒算進分數，要自己衡量。");
         return new(slot, best, d, alerts);
     }

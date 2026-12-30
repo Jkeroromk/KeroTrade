@@ -12,6 +12,8 @@ public sealed class Character
     public static readonly string[] Keys = ["lvl", "fire", "cold", "light", "chaos", "life", "str", "dex", "int", "spirit", "act"];
     readonly Dictionary<string, double> v = Keys.ToDictionary(k => k, k => k == "lvl" ? 1.0 : k == "act" ? 30 : 0);
     public bool NoQuestHint;
+    /// <summary>還沒填過角色面板時，抗性和屬性都不準。</summary>
+    public bool Calibrated => v["lvl"] > 1 || v["life"] > 0;
     public double this[string k] { get => v[k]; set => v[k] = value; }
     public Character Clone() { var c = new Character { NoQuestHint = NoQuestHint }; foreach (var k in Keys) c[k] = v[k]; return c; }
 }
@@ -46,6 +48,7 @@ public sealed class Store
             Window = o["win"]?.DeepClone() as JsonObject ?? [];
             League = Str(o["league"]) is { Length: > 0 } l ? l : League;
             foreach (var (k, n) in o["docs"] as JsonObject ?? []) if (n is JsonObject d) Put(k, d);
+            foreach (var k in Candidates.GroupBy(c => c.Value.Text).SelectMany(g => g.Skip(1)).Select(c => c.Key).ToList()) Candidates.Remove(k);
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException)
         {

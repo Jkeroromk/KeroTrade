@@ -56,6 +56,18 @@
       <TabItem Header="比較">
         <ScrollViewer Style="{StaticResource Page}">
           <StackPanel>
+            <Border x:Name="SetupCard" Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock x:Name="SetupTitle" FontWeight="SemiBold" FontSize="16" />
+                <TextBlock x:Name="SetupText" TextWrapping="Wrap" Margin="0,4,0,8" />
+                <ProgressBar x:Name="SetupBar" Maximum="9" Margin="0,0,0,10" />
+                <WrapPanel>
+                  <Button Content="我有備份，從剪貼簿還原" Click="ImportClick" Margin="0,0,8,0" />
+                  <Button Content="登記完了" Click="SetupDone" />
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+            <Button x:Name="SetupAgain" Content="重新登記身上裝備" Click="SetupStart" Margin="0,0,0,10" />
             <TextBlock Style="{StaticResource Dim}" Text="在遊戲或交易所複製裝備，再按下面的按鈕，或直接在這個視窗按 Ctrl+V。可以一次貼很多件。" />
             <WrapPanel Margin="0,8,0,0">
               <Button Content="跟身上比較" Tag="c" Click="ReadClipboard" Style="{DynamicResource AccentButtonStyle}" Margin="0,0,8,8" />
@@ -128,7 +140,7 @@
             </Border>
             <TextBlock Text="抗性用哪個階段算" Style="{StaticResource Dim}" Margin="0,6,0,4" />
             <ComboBox x:Name="Act" SelectionChanged="ActChanged" Margin="0,0,6,8" HorizontalAlignment="Stretch" />
-            <Expander Header="校正角色數字" Margin="0,0,6,8">
+            <Expander x:Name="SheetBox" Header="校正角色數字" Margin="0,0,6,8">
               <StackPanel Margin="0,6,0,0">
                 <TextBlock Style="{StaticResource Dim}" Text="升級或改天賦後，在城鎮按 C，照角色面板填。藏身處不扣抗性，填那裡的數字時，上面先選第 1 章。沒變的可以空著。" />
                 <UniformGrid x:Name="Sheet" Columns="4" Margin="0,8,0,8" />

@@ -6,7 +6,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>2.0.1</Version>
+    <Version>2.0.2</Version>
     <AssemblyName>KeroTrade</AssemblyName>
     <RootNamespace>KeroTrade</RootNamespace>
     <StartupObject>KeroTrade.Program</StartupObject>

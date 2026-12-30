@@ -70,7 +70,10 @@ static class Smoke
         var win = new MainWindow(again, test: true);
         win.Show();
         win.Take("c", Gloves);
-        Is("加入比較", again.Candidates.Count, 1);
+        win.Take("c", Gloves);
+        Is("重複的不再加", again.Candidates.Count, 1);
+        win.Take("c", OldGloves);
+        Is("身上那件不比", again.Candidates.Count, 1);
         foreach (var (i, name) in new[] { "compare", "gear", "search", "sell" }.Index())
         {
             win.Tabs.SelectedIndex = i;
@@ -80,6 +83,16 @@ static class Smoke
             Shot(win, Path.Combine(dir, name + ".jpg"));
         }
         win.Close();
+
+        var empty = new Store(Path.Combine(dir, "empty.json"));
+        var first = new MainWindow(empty, test: true);
+        first.Show();
+        first.Take("c", Gloves);
+        first.Take("g", Ring); first.Take("g", Ring.Replace("42", "43"));
+        Is("兩個戒指分開放", empty.Gear.ContainsKey("ring1") && empty.Gear.ContainsKey("ring2"), true);
+        first.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Shot(first, Path.Combine(dir, "first.jpg"));
+        first.Close();
     }
 
     static void Shot(MainWindow win, string path)

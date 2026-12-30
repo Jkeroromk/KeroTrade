@@ -47,7 +47,8 @@ public partial class MainWindow : Window
     readonly bool test;
     readonly Dictionary<string, TextBox> find = [], sheet = [];
     string selected = "", lastRead = "";
-    bool ready;
+    bool ready, setup;
+    static readonly string[] Worn = ["helmet", "chest", "gloves", "boots", "belt", "amulet", "ring1", "ring2", "w1"];
     nint hwnd;
     UpdateManager? updater;
     UpdateInfo? update;
@@ -74,16 +75,17 @@ public partial class MainWindow : Window
         FindSlot.SelectedIndex = 0;
         League.Text = store.League;
         RestoreBounds_();
+        setup = store.Gear.Count == 0;
         ready = true;
         Refresh();
         FillFind();
-        Say(store.Gear.Count > 0 ? "裝備已讀取，改動會自動存。" : "第一次用：複製身上的裝備，按「這是我身上的」，每件做一次，再到「裝備」頁校正角色數字。");
-        CommandBindings.Add(new CommandBinding(ApplicationCommands.Paste, (_, _) => Take("c", ReadText())));
+        Say(setup ? "先登記身上的裝備，才能比較。" : "裝備已讀取，改動會自動存。");
+        CommandBindings.Add(new CommandBinding(ApplicationCommands.Paste, (_, _) => Take(Auto, ReadText())));
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key != System.Windows.Input.Key.V || Keyboard.Modifiers != ModifierKeys.Control || Keyboard.FocusedElement is TextBox) return;
             e.Handled = true;
-            Take("c", ReadText());
+            Take(Auto, ReadText());
         };
     }
 
@@ -119,7 +121,7 @@ public partial class MainWindow : Window
         foreach (var e in new[] { "fire", "cold", "light", "chaos" })
         {
             var v = Math.Min(o[e], 75);
-            var gap = o[e] > 75 ? $"多 {Core.N(o[e] - 75)}" : o[e] == 75 ? "滿" : $"缺 {Core.N(75 - o[e])}";
+            var gap = !store.Me.Calibrated ? "" : o[e] > 75 ? $"多 {Core.N(o[e] - 75)}" : o[e] == 75 ? "滿" : $"缺 {Core.N(75 - o[e])}";
             var top = new DockPanel();
             var g = Small(gap);
             DockPanel.SetDock(g, System.Windows.Controls.Dock.Right);
@@ -131,28 +133,30 @@ public partial class MainWindow : Window
                 Children =
                 {
                     top,
-                    new TextBlock { Text = Core.N(v) + "%", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = Palette.Element(e) },
-                    new ProgressBar { Maximum = 75, Value = Math.Max(0, v), Height = 4, Foreground = Palette.Element(e), Margin = new(0, 3, 0, 0) },
+                    new TextBlock { Text = store.Me.Calibrated ? Core.N(v) + "%" : "--", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = Palette.Element(e) },
+                    new ProgressBar { Maximum = 75, Value = store.Me.Calibrated ? Math.Max(0, v) : 0, Height = 4, Foreground = Palette.Element(e), Margin = new(0, 3, 0, 0) },
                 },
             });
         }
         Figures.Children.Clear();
         foreach (var k in new[] { "life", "str", "dex", "int", "spirit" })
-            Figures.Children.Add(new StackPanel { Children = { Small(Core.Label(k)), new TextBlock { Text = Core.N(Math.Round(o[k])), FontWeight = FontWeights.SemiBold, FontSize = 15 } } });
+            Figures.Children.Add(new StackPanel { Children = { Small(Core.Label(k)), new TextBlock { Text = store.Me.Calibrated ? Core.N(Math.Round(o[k])) : "--", FontWeight = FontWeights.SemiBold, FontSize = 15 } } });
 
         ShowQuest();
         ShowDoll();
+        ShowSetup();
 
         var list = store.Candidates.Select(c => (c.Key, c.Value, J: Core.Judge(c.Value, store.Gear, store.Me))).OrderByDescending(x => x.J.Score).Select(x =>
         {
             var (id, i, j) = x;
-            var (verdict, brush) = j.Score > 80 ? ("值得換", Palette.Good) : j.Score > 20 ? ("稍微好一點", Palette.Good) : j.Score > -20 ? ("差不多", Foreground) : ("不要換", Palette.Bad);
+            var known = store.Gear.ContainsKey(j.Slot);
+            var (verdict, brush) = !known ? ("還不能比", Foreground) : j.Score > 80 ? ("值得換", Palette.Good) : j.Score > 20 ? ("稍微好一點", Palette.Good) : j.Score > -20 ? ("差不多", Foreground) : ("不要換", Palette.Bad);
             var chips = Core.Labels.Where(l => j.Diff[l.Key] != 0).Select(l =>
             {
                 var d = j.Diff[l.Key];
                 return new Chip($"{l.Value} {(d > 0 ? "+" : "")}{Core.N(d)}{(Core.Percent.Contains(l.Key) ? "%" : "")}", d > 0 ? Palette.Up : Palette.Down);
             }).ToList();
-            return new CandidateView(id, j.Slot, i.Title, Palette.Rarity(i), $"換掉{Core.SlotName(j.Slot)}{(i.Price is null ? "" : "，" + i.Price)}", verdict, brush, $"{(j.Score > 0 ? "+" : "")}{Math.Round(j.Score)} 分", chips, j.Alerts);
+            return new CandidateView(id, j.Slot, i.Title, Palette.Rarity(i), $"換掉{Core.SlotName(j.Slot)}{(i.Price is null ? "" : "，" + i.Price)}", verdict, brush, !known ? "" : $"{(j.Score > 0 ? "+" : "")}{Math.Round(j.Score)} 分", chips, j.Alerts);
         }).ToList();
         Candidates.ItemsSource = list;
         NoCandidates.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -252,15 +256,56 @@ public partial class MainWindow : Window
         if (!Core.LooksLikeItem(text)) { Say("剪貼簿裡沒有裝備。先在遊戲裡指著裝備按 Ctrl+C，或按交易所的複製鈕。"); return; }
         var all = Core.Split(text).Select(Core.Parse).ToList();
         var ok = all.Where(i => !i.Unknown).ToList();
+        var worn = new List<string>();
         foreach (var i in ok)
         {
-            if (mode == "g") store.Gear[i.Slot == "ring" ? Ring2.IsChecked == true ? "ring2" : "ring1" : i.Slot] = i;
+            if (mode == "g") store.Gear[i.Slot == "ring" ? RingSlot(i) : i.Slot] = i;
             else if (mode == "s") store.Sales[Store.NewId()] = new Sale { Item = i };
-            else store.Candidates[Store.NewId()] = i;
+            else if (store.Gear.Values.Any(g => g.Text == i.Text)) worn.Add(i.Title);
+            else if (store.Candidates.Values.All(c => c.Text != i.Text)) store.Candidates[Store.NewId()] = i;
         }
         if (ok.Count == 0) { Say($"看不懂這件的種類：{all.FirstOrDefault()?.Cls}。"); return; }
+        if (worn.Count == ok.Count) { Say($"{worn[0]} 就是你身上那件，不用比。"); return; }
         var verb = mode == "g" ? "更新身上裝備" : mode == "s" ? "排進要賣" : "加入比較";
         Commit($"{verb}：{string.Join("、", ok.Select(i => i.Title))}。{(ok.Count < all.Count ? $"另外 {all.Count - ok.Count} 件看不懂。" : "")}");
+        if (setup && mode == "g" && Worn.All(store.Gear.ContainsKey)) FinishSetup();
+    }
+
+    /// <summary>登記身上裝備時，快捷鍵和 Ctrl+V 都算身上的。</summary>
+    string Auto => setup ? "g" : "c";
+
+    void ShowSetup()
+    {
+        SetupCard.Visibility = setup ? Visibility.Visible : Visibility.Collapsed;
+        SetupAgain.Visibility = setup ? Visibility.Collapsed : Visibility.Visible;
+        if (!setup) return;
+        var left = Worn.Where(k => !store.Gear.ContainsKey(k)).Select(Core.SlotName).ToList();
+        SetupBar.Value = Worn.Length - left.Count;
+        SetupTitle.Text = $"先登記身上的裝備（{Worn.Length - left.Count} / {Worn.Length}）";
+        SetupText.Text = "在遊戲裡指著身上的裝備按 Ctrl+C，再按 Ctrl+Shift+D，一件一件來。" + (left.Count > 0 ? $"還缺：{string.Join("、", left)}。" : "都有了。");
+    }
+
+    void SetupStart(object sender, RoutedEventArgs e) { setup = true; Refresh(); Say("現在讀進來的都算身上的，新的會蓋掉舊的。"); }
+
+    void SetupDone(object sender, RoutedEventArgs e) => FinishSetup();
+
+    void FinishSetup()
+    {
+        setup = false;
+        Refresh();
+        if (store.Me.Calibrated) { Say("登記好了，可以開始比較。"); return; }
+        Tabs.SelectedIndex = 1;
+        SheetBox.IsExpanded = true;
+        Dispatcher.BeginInvoke(() => SheetBox.BringIntoView(), System.Windows.Threading.DispatcherPriority.Background);
+        Say("最後一步：在城鎮按 C，照角色面板把數字填進去，按「校正」。");
+    }
+
+    string RingSlot(Item i)
+    {
+        if (!setup) return Ring2.IsChecked == true ? "ring2" : "ring1";
+        if (!store.Gear.TryGetValue("ring1", out var a) || a.Text == i.Text) return "ring1";
+        if (!store.Gear.TryGetValue("ring2", out var b) || b.Text == i.Text) return "ring2";
+        return Ring2.IsChecked == true ? "ring2" : "ring1";
     }
 
     static T Vm<T>(object sender) => (T)((FrameworkElement)sender).DataContext;
@@ -327,6 +372,7 @@ public partial class MainWindow : Window
         ready = false;
         Act.SelectedIndex = Math.Max(0, Array.FindIndex(Acts, a => a.Penalty == store.Me["act"]));
         ready = true;
+        setup = store.Gear.Count == 0;
         Refresh();
         FillFind();
         Say($"還原了 {n} 件。");
@@ -417,7 +463,7 @@ public partial class MainWindow : Window
         if (IsActive && !fresh) { WindowState = WindowState.Minimized; return 0; }
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
-        if (fresh) { lastRead = t; Take("c", t); }
+        if (fresh) { lastRead = t; Take(Auto, t); }
         return 0;
     }
 
